@@ -30,7 +30,13 @@ namespace QuitReply {
  * its parsed JSON. A service the hub has never heard of - one installed without
  * an LS2 manifest, as com.palm.appinstaller did - is not running either: the
  * library answers that call with LUNABUS_ERROR_SERVICE_NOT_EXIST, and failing
- * the install on it left such a package impossible to upgrade.
+ * the install on it left such a package impossible to upgrade. Nor is one the
+ * hub knows but which is not up (LUNABUS_ERROR_SERVICE_DOWN: a legacy app's
+ * service that failed to start). A service that is up but has no /quit
+ * (LUNABUS_ERROR_UNKNOWN_METHOD, "Unknown method ...": a legacy mojoservice,
+ * which ends itself once idle) cannot be asked to close, and does not hold
+ * the install up either. A refused /quit ("Denied method call ...", sent with
+ * the same error method) still fails.
  *
  * On false, errorText says why.
  */

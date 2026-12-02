@@ -54,6 +54,49 @@ TEST(quitReply_unknown_service_means_closed)
                                  err));
 }
 
+// callmap.c: the hub knows the service but it is not up (a legacy app's
+// service that did not start)
+TEST(quitReply_service_down_means_closed)
+{
+    std::string err;
+    CHECK(QuitReply::meansClosed(LUNABUS_ERROR_CATEGORY, LUNABUS_ERROR_SERVICE_DOWN,
+                                 json("{\"serviceName\":\"com.example.app.service\",\"returnValue\":false,"
+                                      "\"errorCode\":-1,\"errorText\":\"com.example.app.service is not running.\"}"),
+                                 err));
+}
+
+// transport.c: a legacy mojoservice has no /quit; it ends itself once idle
+TEST(quitReply_service_without_quit_means_closed)
+{
+    std::string err;
+    CHECK(QuitReply::meansClosed(LUNABUS_ERROR_CATEGORY, LUNABUS_ERROR_UNKNOWN_METHOD,
+                                 json("{\"returnValue\":false,\"errorCode\":-1,"
+                                      "\"errorText\":\"Unknown method \\\"quit\\\" for category \\\"/\\\"\"}"),
+                                 err));
+}
+
+// the same error method carries a refusal; that still fails the install
+TEST(quitReply_denied_quit_fails_the_install)
+{
+    std::string err;
+    CHECK(!QuitReply::meansClosed(LUNABUS_ERROR_CATEGORY, LUNABUS_ERROR_UNKNOWN_METHOD,
+                                  json("{\"returnValue\":false,\"errorCode\":-1,"
+                                       "\"errorText\":\"Denied method call \\\"quit\\\" for category \\\"/\\\"\"}"),
+                                  err));
+    CHECK(err == "Denied method call \"quit\" for category \"/\"");
+}
+
+// only the bus's own reply counts, not a service saying the same words
+TEST(quitReply_only_the_bus_says_unknown_method)
+{
+    std::string err;
+    CHECK(!QuitReply::meansClosed("/", "quit",
+                                  json("{\"returnValue\":false,\"errorText\":\"Unknown method x\"}"), err));
+    // nor the error method's name outside the bus's error category
+    CHECK(!QuitReply::meansClosed("/", LUNABUS_ERROR_UNKNOWN_METHOD,
+                                  json("{\"returnValue\":false,\"errorText\":\"Unknown method x\"}"), err));
+}
+
 TEST(quitReply_service_refusing_fails_the_install)
 {
     std::string err;

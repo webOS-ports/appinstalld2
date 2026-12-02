@@ -27,13 +27,23 @@ bool meansClosed(const char *category, const char *method,
     if (payload.isObject() && payload["returnValue"].isBoolean() && payload["returnValue"].asBool())
         return true;
 
-    if (category && method &&
-        0 == std::strcmp(category, LUNABUS_ERROR_CATEGORY) &&
-        0 == std::strcmp(method, LUNABUS_ERROR_SERVICE_NOT_EXIST))
+    const bool busError = category && method && 0 == std::strcmp(category, LUNABUS_ERROR_CATEGORY);
+
+    // the hub knows no such service, or knows it but it is not up
+    if (busError && (0 == std::strcmp(method, LUNABUS_ERROR_SERVICE_NOT_EXIST) ||
+                     0 == std::strcmp(method, LUNABUS_ERROR_SERVICE_DOWN)))
         return true;
 
     if (payload.isObject() && payload["errorText"].isString())
         errorText = payload["errorText"].asString();
+
+    // the service is up but has no /quit. libluna-service2 sends a refused
+    // call ("Denied method call ...") with the same error method, so only the
+    // unknown-method text counts (transport.c, _LSTransportHandleUserMessageHandler)
+    static const char kUnknownMethod[] = "Unknown method ";
+    if (busError && 0 == std::strcmp(method, LUNABUS_ERROR_UNKNOWN_METHOD) &&
+        0 == errorText.compare(0, sizeof(kUnknownMethod) - 1, kUnknownMethod))
+        return true;
     if (errorText.empty())
         errorText = "Failed to quit nodejs service";
     return false;
