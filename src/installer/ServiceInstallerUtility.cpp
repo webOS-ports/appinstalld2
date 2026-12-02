@@ -33,6 +33,7 @@
 #include "ServiceInstallerUtility.h"
 #include "settings/Settings.h"
 #include "Manifest.h"
+#include "LegacyAppHelpers.h"
 #include "PermissionFilter.h"
 #include "RoleGenerator.h"
 
@@ -42,50 +43,30 @@ using namespace std::placeholders;
 static const char * const kRequiredPermissionsHelper =
     WEBOS_INSTALL_BINDIR "/luneos-app-permissions";
 
+//! Path of the helper that rewrites legacy apps' HTML for a modern browser.
+static const char * const kLegacyHtmlHelper =
+    WEBOS_INSTALL_BINDIR "/luneos-legacy-html";
+
 /**
  * Legacy ipks predate "requiredPermissions" in appinfo.json, so the permission
  * file generated below would grant them nothing and every luna:// call they
  * make would be denied. Give the helper a chance to work out which access
  * control groups the application actually uses and write them into its
  * appinfo.json, before we read it.
- *
- * This is best effort: whatever happens, the installation carries on.
  */
 static void fillMissingRequiredPermissions(const std::string &applicationPath)
 {
-    if (0 != access(kRequiredPermissionsHelper, X_OK)) {
-        LOG_DEBUG("[ServiceInstallerUtility] %s is not installed, skipping",
-                  kRequiredPermissionsHelper);
-        return;
-    }
+    LegacyAppHelpers::run(kRequiredPermissionsHelper, MSGID_REQUIRED_PERMISSIONS_FAIL, applicationPath);
+}
 
-    gchar *argv[] = {
-        const_cast<gchar *>(kRequiredPermissionsHelper),
-        const_cast<gchar *>(applicationPath.c_str()),
-        nullptr
-    };
-
-    gint exitStatus = 0;
-    GError *error = nullptr;
-
-    if (!g_spawn_sync(nullptr, argv, nullptr,
-                      (GSpawnFlags)(G_SPAWN_STDOUT_TO_DEV_NULL |
-                                    G_SPAWN_STDERR_TO_DEV_NULL),
-                      nullptr, nullptr, nullptr, nullptr,
-                      &exitStatus, &error)) {
-        LOG_WARNING(MSGID_REQUIRED_PERMISSIONS_FAIL, 1,
-                    PMLOGKS("APP_PATH", applicationPath.c_str()),
-                    "Failed to run %s: %s", kRequiredPermissionsHelper,
-                    error ? error->message : "unknown error");
-        g_clear_error(&error);
-        return;
-    }
-
-    if (exitStatus != 0) {
-        LOG_WARNING(MSGID_REQUIRED_PERMISSIONS_FAIL, 1,
-                    PMLOGKS("APP_PATH", applicationPath.c_str()),
-                    "%s exited with %d", kRequiredPermissionsHelper, exitStatus);
-    }
+/**
+ * webOS 1.x-3.x WebKit accepted <script src="..." />; an HTML parser takes the
+ * rest of the page as that script's text, and the app comes up empty. Have the
+ * helper close those tags in the application's HTML.
+ */
+static void fixLegacyHtml(const std::string &applicationPath)
+{
+    LegacyAppHelpers::run(kLegacyHtmlHelper, MSGID_LEGACY_HTML_FAIL, applicationPath);
 }
 
 bool ServiceInstallerUtility::install(std::string appId,
@@ -98,6 +79,7 @@ bool ServiceInstallerUtility::install(std::string appId,
     std::string packagePath = installBasePath + Settings::instance().getPackageinstallPath() + "/" + appId;
     LOG_DEBUG("[ServiceInstallerUtility::install]  packagePath : %s", packagePath.c_str());
     fillMissingRequiredPermissions(applicationPath);
+    fixLegacyHtml(applicationPath);
     AppInfo appInfo(std::move(applicationPath));
     if (!appInfo.isLoaded()) {
         Utils::async([onComplete = std::move(onComplete)]() {onComplete(false, "Cannot find appinfo.json");});
