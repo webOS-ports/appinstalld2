@@ -49,6 +49,26 @@ bool makePdkMainExecutable(const std::string &applicationPath,
                            const std::string &type, const std::string &main);
 
 /**
+ * The id of the application a package installed, which names its folder under
+ * applicationsDir.
+ *
+ * webOS packages may name their application differently from themselves:
+ * webCal Sync's package org.webosarchive.webcal installs the application
+ * org.webosarchive.webcal.app (its packageinfo.json says so in "app"), and
+ * Market Pulse HD's revived package webosbuzz.com.moresol.hd.marketpulse
+ * installs com.moresol.hd.marketpulse with no packageinfo.json at all.
+ *
+ * In order: packageInfoApp; packageId; the first folder under
+ * usr/palm/applications/ in opkgList, the package's file list as opkg wrote
+ * it (info/<package>.list). The first that is a plain name (no '/', not "."
+ * or "..") and a folder in applicationsDir wins. packageId when none is.
+ */
+std::string applicationIdForPackage(const std::string &packageId,
+                                    const std::string &packageInfoApp,
+                                    const std::string &applicationsDir,
+                                    const std::string &opkgList);
+
+/**
  * The version ls-hubd accepts in a manifest for an app's own version.
  *
  * ls-hubd reads the manifest's version as a semantic version, MAJOR.MINOR.PATCH
@@ -67,11 +87,12 @@ std::string toSemanticVersion(const std::string &version);
  * installs. A configuration without "arch" lines then gets opkg's built-in
  * default: all, noarch and the CPU opkg was configured for, which on LuneOS
  * images is the build host (x86_64). An aarch64 ipk is refused, and so is a
- * legacy webOS "armv7" one (a PDK title, which pdk-run runs on any machine).
+ * legacy webOS "armv7" or "arm" one (a PDK title, which pdk-run runs on any
+ * machine; Half-Life for the TouchPad is "arm").
  *
  * When baseConf has no "arch" line of its own, write outPath: baseConf, then
- * the "arch" lines of archConf, then whichever of all, noarch and armv7 they
- * lack (priority 1). Return outPath. Return baseConf, writing nothing, when
+ * the "arch" lines of archConf, then whichever of all, noarch, armv7 and arm
+ * they lack (priority 1). Return outPath. Return baseConf, writing nothing, when
  * baseConf has arch lines or cannot be read, when archConf has none or cannot
  * be read, or when outPath cannot be written.
  */

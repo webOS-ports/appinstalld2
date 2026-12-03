@@ -25,6 +25,7 @@
 #include <fstream>
 #include <set>
 #include <sstream>
+#include <vector>
 
 #include <glib.h>
 
@@ -181,7 +182,7 @@ std::string opkgConfWithArches(const std::string &baseConf, const std::string &a
     }
     if (named.empty())
         return baseConf;
-    for (const char *name : { "all", "noarch", "armv7" }) {
+    for (const char *name : { "all", "noarch", "armv7", "arm" }) {
         if (named.insert(name).second)
             conf += std::string("arch ") + name + " 1\n";
     }
@@ -201,6 +202,49 @@ std::string opkgConfWithArches(const std::string &baseConf, const std::string &a
         return baseConf;
     }
     return outPath;
+}
+
+static bool isPlainName(const std::string &name)
+{
+    return !name.empty() && name != "." && name != ".." && name.find('/') == std::string::npos;
+}
+
+static bool isDirectory(const std::string &path)
+{
+    struct stat st;
+    return 0 == stat(path.c_str(), &st) && S_ISDIR(st.st_mode);
+}
+
+std::string applicationIdForPackage(const std::string &packageId,
+                                    const std::string &packageInfoApp,
+                                    const std::string &applicationsDir,
+                                    const std::string &opkgList)
+{
+    std::vector<std::string> candidates { packageInfoApp, packageId };
+
+    // opkg lists each file as "<path>\t<mode>", the path absolute
+    static const std::string prefix = "/usr/palm/applications/";
+    std::istringstream lines(opkgList);
+    std::string line;
+    while (std::getline(lines, line)) {
+        std::string path = line.substr(0, line.find('\t'));
+        if (path.compare(0, 1, "/") != 0)
+            path = "/" + path;
+        if (path.compare(0, prefix.size(), prefix) != 0)
+            continue;
+        const std::string rest = path.substr(prefix.size());
+        const std::string::size_type slash = rest.find('/');
+        if (slash == std::string::npos)
+            continue;
+        candidates.push_back(rest.substr(0, slash));
+        break;
+    }
+
+    for (const std::string &id : candidates) {
+        if (isPlainName(id) && isDirectory(applicationsDir + "/" + id))
+            return id;
+    }
+    return packageId;
 }
 
 } // namespace LegacyAppHelpers

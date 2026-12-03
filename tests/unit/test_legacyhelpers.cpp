@@ -243,7 +243,7 @@ const char *kBase = "option info_dir /var/lib/opkg/info\noption lock_file /var/l
 
 } // namespace
 
-TEST(legacyHelpers_opkg_conf_gains_the_system_arches_and_armv7)
+TEST(legacyHelpers_opkg_conf_gains_the_system_arches_armv7_and_arm)
 {
     const std::string dir = tempDir();
     writeText(dir + "/base", kBase);
@@ -252,7 +252,7 @@ TEST(legacyHelpers_opkg_conf_gains_the_system_arches_and_armv7)
     const std::string out = dir + "/out";
     CHECK(LegacyAppHelpers::opkgConfWithArches(dir + "/base", dir + "/arch", out) == out);
     CHECK(readFile(out) == std::string(kBase) + "\narch all 1\narch any 6\narch noarch 11\n"
-                           "arch aarch64 16\narch aarch64-halium 21\narch armv7 1\n");
+                           "arch aarch64 16\narch aarch64-halium 21\narch armv7 1\narch arm 1\n");
     CHECK(access((out + ".tmp").c_str(), F_OK) != 0);
     for (const char *n : { "/base", "/arch", "/out" })
         unlink((dir + n).c_str());
@@ -267,7 +267,7 @@ TEST(legacyHelpers_opkg_conf_adds_all_and_noarch_when_missing)
     const std::string out = dir + "/out";
     CHECK(LegacyAppHelpers::opkgConfWithArches(dir + "/base", dir + "/arch", out) == out);
     CHECK(readFile(out) == std::string(kBase) + "\narch armv7 3\narch x86-64-v3 6\n"
-                           "arch all 1\narch noarch 1\n");
+                           "arch all 1\narch noarch 1\narch arm 1\n");
     for (const char *n : { "/base", "/arch", "/out" })
         unlink((dir + n).c_str());
     rmdir(dir.c_str());
@@ -306,5 +306,50 @@ TEST(legacyHelpers_opkg_conf_is_kept_when_it_cannot_be_completed)
 
     for (const char *n : { "/arch", "/own", "/base", "/empty" })
         unlink((dir + n).c_str());
+    rmdir(dir.c_str());
+}
+
+TEST(legacyHelpers_application_id_follows_packageinfo_then_package_then_opkg_list)
+{
+    const std::string dir = tempDir();
+    const std::string apps = dir + "/applications";
+    mkdir(apps.c_str(), 0755);
+    for (const char *a : { "/org.webosarchive.webcal.app", "/com.moresol.hd.marketpulse", "/plain.pkg" })
+        mkdir((apps + a).c_str(), 0755);
+
+    // packageinfo.json names the application (webCal Sync)
+    CHECK(LegacyAppHelpers::applicationIdForPackage("org.webosarchive.webcal", "org.webosarchive.webcal.app",
+                                                    apps, "") == "org.webosarchive.webcal.app");
+    // the usual case: the application is named as its package
+    CHECK(LegacyAppHelpers::applicationIdForPackage("plain.pkg", "", apps, "") == "plain.pkg");
+    // a packageinfo "app" that was not installed does not win over the package's own folder
+    CHECK(LegacyAppHelpers::applicationIdForPackage("plain.pkg", "not.installed", apps, "") == "plain.pkg");
+    // no packageinfo.json: opkg's file list says where it went (Market Pulse HD)
+    const std::string list = "/usr/palm/applications\t040755\n"
+                             "/usr/palm/applications/com.moresol.hd.marketpulse/appinfo.json\t0100644\n"
+                             "/usr/palm/applications/other.app/appinfo.json\t0100644\n";
+    CHECK(LegacyAppHelpers::applicationIdForPackage("webosbuzz.com.moresol.hd.marketpulse", "", apps, list)
+          == "com.moresol.hd.marketpulse");
+    // a list without the leading slash, as older opkg wrote it
+    CHECK(LegacyAppHelpers::applicationIdForPackage("x.pkg", "", apps,
+                                                    "usr/palm/applications/plain.pkg/index.html\t0100644\n") == "plain.pkg");
+    // nothing that exists: the package id, as before
+    CHECK(LegacyAppHelpers::applicationIdForPackage("x.pkg", "y.app", apps,
+                                                    "/usr/palm/applications/missing/a\t0100644\n") == "x.pkg");
+    // names that would leave the applications folder are never taken
+    mkdir((dir + "/escape").c_str(), 0755);
+    CHECK(LegacyAppHelpers::applicationIdForPackage("x.pkg", "../escape", apps, "") == "x.pkg");
+    CHECK(LegacyAppHelpers::applicationIdForPackage("x.pkg", "..", apps, "") == "x.pkg");
+    CHECK(LegacyAppHelpers::applicationIdForPackage("x.pkg", "", apps,
+                                                    "/usr/palm/applications/../escape/a\t0100644\n") == "x.pkg");
+    // a file, not a folder
+    writeText(apps + "/afile", "x");
+    CHECK(LegacyAppHelpers::applicationIdForPackage("x.pkg", "afile", apps, "") == "x.pkg");
+
+    unlink((apps + "/afile").c_str());
+    for (const char *a : { "/org.webosarchive.webcal.app", "/com.moresol.hd.marketpulse", "/plain.pkg" })
+        rmdir((apps + a).c_str());
+    rmdir(apps.c_str());
+    rmdir((dir + "/escape").c_str());
     rmdir(dir.c_str());
 }

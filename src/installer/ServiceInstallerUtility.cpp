@@ -15,7 +15,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <boost/algorithm/string/predicate.hpp>
+#include <fstream>
 #include <iostream>
+#include <sstream>
 #include <unistd.h>
 
 #include <glib.h>
@@ -75,9 +77,23 @@ bool ServiceInstallerUtility::install(std::string appId,
                                       std::function<void(bool, std::string)> onComplete,
                                       bool isUpdate)
 {
-    std::string applicationPath = installBasePath + Settings::instance().getApplicationInstallPath() + "/" + appId;
+    // appId is the package's id; its application may be named otherwise
     std::string packagePath = installBasePath + Settings::instance().getPackageinstallPath() + "/" + appId;
     LOG_DEBUG("[ServiceInstallerUtility::install]  packagePath : %s", packagePath.c_str());
+    PackageInfo packageInfo(packagePath);
+    const std::string applicationsDir = installBasePath + Settings::instance().getApplicationInstallPath();
+    std::string opkgList;
+    {
+        std::ifstream list(installBasePath + Settings::instance().getOpkgInfoPath() + "/" + appId + ".list");
+        std::ostringstream text;
+        text << list.rdbuf();
+        opkgList = text.str();
+    }
+    const std::string applicationId = LegacyAppHelpers::applicationIdForPackage(
+        appId, packageInfo.isLoaded() ? packageInfo.getApp() : std::string(), applicationsDir, opkgList);
+    if (applicationId != appId)
+        LOG_DEBUG("[ServiceInstallerUtility::install] package %s installs application %s", appId.c_str(), applicationId.c_str());
+    std::string applicationPath = applicationsDir + "/" + applicationId;
     fillMissingRequiredPermissions(applicationPath);
     fixLegacyHtml(applicationPath);
     AppInfo appInfo(std::move(applicationPath));
@@ -91,7 +107,6 @@ bool ServiceInstallerUtility::install(std::string appId,
 
     std::vector<std::string> serviceLists;
 
-    PackageInfo packageInfo(std::move(packagePath));
     if (packageInfo.isLoaded())
         packageInfo.getServices(serviceLists);
 
