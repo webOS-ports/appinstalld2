@@ -85,6 +85,9 @@ bool ServiceInstallerUtility::install(std::string appId,
         Utils::async([onComplete = std::move(onComplete)]() {onComplete(false, "Cannot find appinfo.json");});
         return false;
     }
+    // A PDK title is run as its own executable, so that /proc/self/exe names
+    // it; its package rarely sets the bit.
+    LegacyAppHelpers::makePdkMainExecutable(appInfo.getPath(), appInfo.getType(), appInfo.getMain(false));
 
     std::vector<std::string> serviceLists;
 

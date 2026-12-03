@@ -15,7 +15,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "LegacyAppHelpers.h"
 
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
+
+#include <climits>
+#include <cstdlib>
 
 #include <glib.h>
 
@@ -60,6 +65,43 @@ bool run(const char *helper, const char *msgId, const std::string &applicationPa
         return false;
     }
     return true;
+}
+
+bool makePdkMainExecutable(const std::string &applicationPath,
+                           const std::string &type, const std::string &main)
+{
+    if (type != "pdk" && type != "game")
+        return false;
+    if (main.empty() || main[0] == '/')
+        return false;
+
+    char base[PATH_MAX];
+    char target[PATH_MAX];
+    if (!realpath(applicationPath.c_str(), base))
+        return false;
+    const std::string full = applicationPath + "/" + main;
+    if (!realpath(full.c_str(), target)) {
+        LOG_DEBUG("[LegacyAppHelpers] main %s not found", full.c_str());
+        return false;
+    }
+    // inside the application folder, through no symlink out of it
+    const std::string root = std::string(base) + "/";
+    if (std::string(target).compare(0, root.size(), root) != 0) {
+        LOG_DEBUG("[LegacyAppHelpers] main %s is outside the application", full.c_str());
+        return false;
+    }
+
+    const int fd = open(target, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    struct stat st;
+    bool ok = false;
+    if (0 == fstat(fd, &st) && S_ISREG(st.st_mode)) {
+        const mode_t mode = (st.st_mode & 0777) | 0755;
+        ok = (0 == fchmod(fd, mode));
+    }
+    close(fd);
+    return ok;
 }
 
 } // namespace LegacyAppHelpers

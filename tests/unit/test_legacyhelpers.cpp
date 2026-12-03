@@ -108,3 +108,103 @@ TEST(legacyHelpers_a_helper_killed_by_a_signal_is_reported)
     CHECK(!LegacyAppHelpers::run(path.c_str(), "TEST_FAIL", "/some/app"));
     cleanUp(dir);
 }
+
+namespace {
+
+mode_t modeOf(const std::string &path)
+{
+    struct stat st;
+    return 0 == lstat(path.c_str(), &st) ? (st.st_mode & 07777) : 0;
+}
+
+void writeFile(const std::string &path, mode_t mode)
+{
+    std::ofstream f(path.c_str());
+    f << "ELF\n";
+    f.close();
+    chmod(path.c_str(), mode);
+}
+
+} // namespace
+
+TEST(legacyHelpers_pdk_main_is_made_executable)
+{
+    const std::string dir = tempDir();
+    CHECK(!dir.empty());
+    writeFile(dir + "/game", 0644);
+    CHECK(LegacyAppHelpers::makePdkMainExecutable(dir, "pdk", "game"));
+    CHECK(modeOf(dir + "/game") == 0755);
+    writeFile(dir + "/game2", 0600);
+    CHECK(LegacyAppHelpers::makePdkMainExecutable(dir, "game", "game2"));
+    CHECK(modeOf(dir + "/game2") == 0755);
+    unlink((dir + "/game").c_str());
+    unlink((dir + "/game2").c_str());
+    rmdir(dir.c_str());
+}
+
+TEST(legacyHelpers_pdk_main_keeps_bits_and_drops_setid)
+{
+    const std::string dir = tempDir();
+    writeFile(dir + "/game", 0664);
+    chmod((dir + "/game").c_str(), 04664);
+    CHECK(LegacyAppHelpers::makePdkMainExecutable(dir, "pdk", "game"));
+    CHECK(modeOf(dir + "/game") == 0775);
+    unlink((dir + "/game").c_str());
+    rmdir(dir.c_str());
+}
+
+TEST(legacyHelpers_only_pdk_and_game_types)
+{
+    const std::string dir = tempDir();
+    writeFile(dir + "/main", 0644);
+    for (const char *type : { "web", "native", "qml", "", "PDK" })
+        CHECK(!LegacyAppHelpers::makePdkMainExecutable(dir, type, "main"));
+    CHECK(modeOf(dir + "/main") == 0644);
+    unlink((dir + "/main").c_str());
+    rmdir(dir.c_str());
+}
+
+TEST(legacyHelpers_pdk_main_must_stay_inside_the_app)
+{
+    const std::string dir = tempDir();
+    const std::string outside = tempDir();
+    writeFile(outside + "/victim", 0644);
+    CHECK(0 == symlink((outside + "/victim").c_str(), (dir + "/link").c_str()));
+    mkdir((dir + "/sub").c_str(), 0755);
+
+    CHECK(!LegacyAppHelpers::makePdkMainExecutable(dir, "pdk", "link"));
+    CHECK(!LegacyAppHelpers::makePdkMainExecutable(dir, "pdk", outside + "/victim"));
+    const std::string up = "../" + outside.substr(outside.rfind('/') + 1) + "/victim";
+    CHECK(!LegacyAppHelpers::makePdkMainExecutable(dir, "pdk", up));
+    CHECK(modeOf(outside + "/victim") == 0644);
+
+    // not a regular file, missing, empty
+    CHECK(!LegacyAppHelpers::makePdkMainExecutable(dir, "pdk", "sub"));
+    CHECK(modeOf(dir + "/sub") == 0755);
+    CHECK(!LegacyAppHelpers::makePdkMainExecutable(dir, "pdk", "missing"));
+    CHECK(!LegacyAppHelpers::makePdkMainExecutable(dir, "pdk", ""));
+    // main is relative to the app, even when an absolute one would land inside it
+    writeFile(dir + "/inside", 0644);
+    CHECK(!LegacyAppHelpers::makePdkMainExecutable(dir, "pdk", dir + "/inside"));
+    CHECK(modeOf(dir + "/inside") == 0644);
+    unlink((dir + "/inside").c_str());
+    CHECK(!LegacyAppHelpers::makePdkMainExecutable(dir + "/nope", "pdk", "game"));
+
+    unlink((dir + "/link").c_str());
+    rmdir((dir + "/sub").c_str());
+    rmdir(dir.c_str());
+    unlink((outside + "/victim").c_str());
+    rmdir(outside.c_str());
+}
+
+TEST(legacyHelpers_pdk_main_in_a_subfolder)
+{
+    const std::string dir = tempDir();
+    mkdir((dir + "/bin").c_str(), 0755);
+    writeFile(dir + "/bin/game", 0644);
+    CHECK(LegacyAppHelpers::makePdkMainExecutable(dir, "pdk", "bin/game"));
+    CHECK(modeOf(dir + "/bin/game") == 0755);
+    unlink((dir + "/bin/game").c_str());
+    rmdir((dir + "/bin").c_str());
+    rmdir(dir.c_str());
+}

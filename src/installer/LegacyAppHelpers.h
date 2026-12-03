@@ -32,6 +32,22 @@ namespace LegacyAppHelpers {
  */
 bool run(const char *helper, const char *msgId, const std::string &applicationPath);
 
+/**
+ * Make a legacy PDK title's main binary executable, as webOS ran it.
+ *
+ * webOS packages for "pdk" and "game" apps mostly ship their binary without
+ * its executable bit, so it can only be started through the loader, and an
+ * engine that finds its data from /proc/self/exe then looks beside the loader.
+ *
+ * Only for type "pdk" or "game", and only a regular file named by a relative
+ * main that resolves inside applicationPath; it gains 0755 and keeps any other
+ * permission bits it had, set-id bits excepted. Best effort, as run().
+ *
+ * @return true when the binary was made executable (or already was).
+ */
+bool makePdkMainExecutable(const std::string &applicationPath,
+                           const std::string &type, const std::string &main);
+
 } // namespace LegacyAppHelpers
 
 #endif // LEGACYAPPHELPERS_H
