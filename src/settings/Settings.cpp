@@ -22,6 +22,7 @@
 #include "base/Logging.h"
 #include "base/JUtil.h"
 #include "settings/Smack.h"
+#include "installer/LegacyAppHelpers.h"
 
 Settings::Settings()
     : m_installerDataPath(WEBOS_INSTALL_WEBOS_LOCALSTATEDIR "/data/com.webos.appInstallService"),
@@ -71,6 +72,12 @@ Settings::Settings()
 
     if (!parseOpkgConfigure())
         LOG_WARNING(MSGID_SETTINGS_PARSE_FAIL, 0, "opkg conf parse fail");
+
+    // opkg reads only the configuration it is given; give it the system's
+    // architectures too (see LegacyAppHelpers::opkgConfWithArches)
+    if (Utils::make_dir("/run/appinstalld", false))
+        m_opkgConfPath = LegacyAppHelpers::opkgConfWithArches(
+            m_opkgConfPath, "/etc/opkg/arch.conf", "/run/appinstalld/opkg.conf");
 }
 
 Settings::~Settings()

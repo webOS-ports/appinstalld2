@@ -20,7 +20,11 @@
 #include <unistd.h>
 
 #include <climits>
+#include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <set>
+#include <sstream>
 
 #include <glib.h>
 
@@ -123,6 +127,80 @@ std::string toSemanticVersion(const std::string &version)
     for (size_t i = count; i < 3; ++i)
         parts[i] = "0";
     return parts[0] + "." + parts[1] + "." + parts[2];
+}
+
+namespace {
+
+//! The architecture an opkg "arch <name> <priority>" line names, or "".
+std::string archName(const std::string &line)
+{
+    std::istringstream words(line);
+    std::string keyword, name;
+    if (!(words >> keyword) || keyword != "arch" || !(words >> name))
+        return std::string();
+    return name;
+}
+
+bool readFile(const std::string &path, std::string &out)
+{
+    std::ifstream file(path.c_str());
+    if (!file.good())
+        return false;
+    std::stringstream ss;
+    ss << file.rdbuf();
+    out = ss.str();
+    return !file.bad();
+}
+
+} // namespace
+
+std::string opkgConfWithArches(const std::string &baseConf, const std::string &archConf,
+                               const std::string &outPath)
+{
+    std::string base, arches;
+    if (!readFile(baseConf, base) || !readFile(archConf, arches))
+        return baseConf;
+
+    std::istringstream baseLines(base);
+    std::string line;
+    while (std::getline(baseLines, line)) {
+        if (!archName(line).empty())
+            return baseConf;
+    }
+
+    std::string conf = base;
+    if (!conf.empty() && conf[conf.size() - 1] != '\n')
+        conf += '\n';
+    std::set<std::string> named;
+    std::istringstream archLines(arches);
+    while (std::getline(archLines, line)) {
+        const std::string name = archName(line);
+        if (name.empty() || !named.insert(name).second)
+            continue;
+        conf += line + '\n';
+    }
+    if (named.empty())
+        return baseConf;
+    for (const char *name : { "all", "noarch", "armv7" }) {
+        if (named.insert(name).second)
+            conf += std::string("arch ") + name + " 1\n";
+    }
+
+    const std::string tmp = outPath + ".tmp";
+    {
+        std::ofstream out(tmp.c_str(), std::ios::trunc);
+        out << conf;
+        out.close();
+        if (out.fail()) {
+            unlink(tmp.c_str());
+            return baseConf;
+        }
+    }
+    if (0 != rename(tmp.c_str(), outPath.c_str())) {
+        unlink(tmp.c_str());
+        return baseConf;
+    }
+    return outPath;
 }
 
 } // namespace LegacyAppHelpers

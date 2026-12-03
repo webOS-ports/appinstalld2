@@ -59,6 +59,25 @@ bool makePdkMainExecutable(const std::string &applicationPath,
  */
 std::string toSemanticVersion(const std::string &version);
 
+/**
+ * The opkg configuration appinstalld should hand to opkg.
+ *
+ * opkg, given a configuration with -f, reads no other file, so it never sees
+ * /etc/opkg/arch.conf, where the image lists the architectures this system
+ * installs. A configuration without "arch" lines then gets opkg's built-in
+ * default: all, noarch and the CPU opkg was configured for, which on LuneOS
+ * images is the build host (x86_64). An aarch64 ipk is refused, and so is a
+ * legacy webOS "armv7" one (a PDK title, which pdk-run runs on any machine).
+ *
+ * When baseConf has no "arch" line of its own, write outPath: baseConf, then
+ * the "arch" lines of archConf, then whichever of all, noarch and armv7 they
+ * lack (priority 1). Return outPath. Return baseConf, writing nothing, when
+ * baseConf has arch lines or cannot be read, when archConf has none or cannot
+ * be read, or when outPath cannot be written.
+ */
+std::string opkgConfWithArches(const std::string &baseConf, const std::string &archConf,
+                               const std::string &outPath);
+
 } // namespace LegacyAppHelpers
 
 #endif // LEGACYAPPHELPERS_H

@@ -230,3 +230,81 @@ TEST(legacyHelpers_other_versions_are_left_alone)
                            "1.2.3+build", "v1.2", "1.2a", "1.0.0.", " 1.0.0" })
         CHECK(toSemanticVersion(v) == v);
 }
+
+namespace {
+
+void writeText(const std::string &path, const std::string &text)
+{
+    std::ofstream f(path.c_str());
+    f << text;
+}
+
+const char *kBase = "option info_dir /var/lib/opkg/info\noption lock_file /var/lock/opkg";
+
+} // namespace
+
+TEST(legacyHelpers_opkg_conf_gains_the_system_arches_and_armv7)
+{
+    const std::string dir = tempDir();
+    writeText(dir + "/base", kBase);
+    writeText(dir + "/arch", "arch all 1\narch any 6\narch noarch 11\narch aarch64 16\n"
+                             "arch aarch64-halium 21\n\n# comment\narch aarch64 99\n");
+    const std::string out = dir + "/out";
+    CHECK(LegacyAppHelpers::opkgConfWithArches(dir + "/base", dir + "/arch", out) == out);
+    CHECK(readFile(out) == std::string(kBase) + "\narch all 1\narch any 6\narch noarch 11\n"
+                           "arch aarch64 16\narch aarch64-halium 21\narch armv7 1\n");
+    CHECK(access((out + ".tmp").c_str(), F_OK) != 0);
+    for (const char *n : { "/base", "/arch", "/out" })
+        unlink((dir + n).c_str());
+    rmdir(dir.c_str());
+}
+
+TEST(legacyHelpers_opkg_conf_adds_all_and_noarch_when_missing)
+{
+    const std::string dir = tempDir();
+    writeText(dir + "/base", std::string(kBase) + "\n");
+    writeText(dir + "/arch", "arch armv7 3\narch x86-64-v3 6");
+    const std::string out = dir + "/out";
+    CHECK(LegacyAppHelpers::opkgConfWithArches(dir + "/base", dir + "/arch", out) == out);
+    CHECK(readFile(out) == std::string(kBase) + "\narch armv7 3\narch x86-64-v3 6\n"
+                           "arch all 1\narch noarch 1\n");
+    for (const char *n : { "/base", "/arch", "/out" })
+        unlink((dir + n).c_str());
+    rmdir(dir.c_str());
+}
+
+TEST(legacyHelpers_opkg_conf_is_kept_when_it_cannot_be_completed)
+{
+    const std::string dir = tempDir();
+    const std::string out = dir + "/out";
+    writeText(dir + "/arch", "arch aarch64 16\n");
+
+    // the base names its own arches
+    writeText(dir + "/own", std::string(kBase) + "\n  arch mine 5\n");
+    CHECK(LegacyAppHelpers::opkgConfWithArches(dir + "/own", dir + "/arch", out) == dir + "/own");
+    // no base, no arch.conf, an arch.conf without arch lines
+    CHECK(LegacyAppHelpers::opkgConfWithArches(dir + "/none", dir + "/arch", out) == dir + "/none");
+    writeText(dir + "/base", kBase);
+    CHECK(LegacyAppHelpers::opkgConfWithArches(dir + "/base", dir + "/none", out) == dir + "/base");
+    writeText(dir + "/empty", "# nothing\narchitecture x\narch\n");
+    CHECK(LegacyAppHelpers::opkgConfWithArches(dir + "/base", dir + "/empty", out) == dir + "/base");
+    CHECK(access(out.c_str(), F_OK) != 0);
+    // nowhere to write
+    CHECK(LegacyAppHelpers::opkgConfWithArches(dir + "/base", dir + "/arch", dir + "/no/such/out") == dir + "/base");
+    // the temporary file cannot be opened, though a rename would succeed
+    mkdir((out + ".tmp").c_str(), 0755);
+    CHECK(LegacyAppHelpers::opkgConfWithArches(dir + "/base", dir + "/arch", out) == dir + "/base");
+    CHECK(access(out.c_str(), F_OK) != 0);
+    rmdir((out + ".tmp").c_str());
+    // written, but it cannot take the output's place
+    mkdir(out.c_str(), 0755);
+    writeText(out + "/keep", "x");
+    CHECK(LegacyAppHelpers::opkgConfWithArches(dir + "/base", dir + "/arch", out) == dir + "/base");
+    CHECK(access((out + ".tmp").c_str(), F_OK) != 0);
+    unlink((out + "/keep").c_str());
+    rmdir(out.c_str());
+
+    for (const char *n : { "/arch", "/own", "/base", "/empty" })
+        unlink((dir + n).c_str());
+    rmdir(dir.c_str());
+}
