@@ -805,7 +805,9 @@ bool ServiceInstallerUtility::generateManifestFile(const PathInfo &pathInfo,
         return false;
     }
     manifestObj.put("id", id);
-    manifestObj.put("version", serviceLists.empty() ? appInfo.getVersion() : packageInfo.getVersion());
+    // ls-hubd refuses a manifest whose version is not MAJOR.MINOR.PATCH
+    manifestObj.put("version", LegacyAppHelpers::toSemanticVersion(
+        serviceLists.empty() ? appInfo.getVersion() : packageInfo.getVersion()));
     //Don't put empty configuration value
     if (0 < roledFileArray.arraySize())
         manifestObj.put("roleFiles", roledFileArray);

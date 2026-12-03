@@ -208,3 +208,25 @@ TEST(legacyHelpers_pdk_main_in_a_subfolder)
     rmdir((dir + "/bin").c_str());
     rmdir(dir.c_str());
 }
+
+TEST(legacyHelpers_versions_become_semantic)
+{
+    using LegacyAppHelpers::toSemanticVersion;
+    CHECK(toSemanticVersion("20.1.00") == "20.1.0");
+    CHECK(toSemanticVersion("2.0.01") == "2.0.1");
+    CHECK(toSemanticVersion("1.4.0002") == "1.4.2");
+    CHECK(toSemanticVersion("1.01.000") == "1.1.0");
+    CHECK(toSemanticVersion("1.0") == "1.0.0");
+    CHECK(toSemanticVersion("7") == "7.0.0");
+    CHECK(toSemanticVersion("00.0.0") == "0.0.0");
+    CHECK(toSemanticVersion("1.2.3") == "1.2.3");
+    CHECK(toSemanticVersion("10.20.30") == "10.20.30");
+}
+
+TEST(legacyHelpers_other_versions_are_left_alone)
+{
+    using LegacyAppHelpers::toSemanticVersion;
+    for (const char *v : { "", ".", "1.", ".1", "1..2", "1.2.3.4", "1.2.3-beta",
+                           "1.2.3+build", "v1.2", "1.2a", "1.0.0.", " 1.0.0" })
+        CHECK(toSemanticVersion(v) == v);
+}

@@ -48,6 +48,17 @@ bool run(const char *helper, const char *msgId, const std::string &applicationPa
 bool makePdkMainExecutable(const std::string &applicationPath,
                            const std::string &type, const std::string &main);
 
+/**
+ * The version ls-hubd accepts in a manifest for an app's own version.
+ *
+ * ls-hubd reads the manifest's version as a semantic version, MAJOR.MINOR.PATCH
+ * without leading zeros, and refuses the manifest otherwise; webOS 1.x-3.x had
+ * no such rule, and apps shipped "20.1.00", "1.4.0002" or "1.0". A version of
+ * one to three purely numeric parts is rewritten in that form ("20.1.0",
+ * "1.4.2", "1.0.0"); any other version is returned unchanged.
+ */
+std::string toSemanticVersion(const std::string &version);
+
 } // namespace LegacyAppHelpers
 
 #endif // LEGACYAPPHELPERS_H

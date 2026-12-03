@@ -104,4 +104,25 @@ bool makePdkMainExecutable(const std::string &applicationPath,
     return ok;
 }
 
+std::string toSemanticVersion(const std::string &version)
+{
+    std::string parts[3];
+    size_t count = 0;
+    size_t start = 0;
+    while (true) {
+        const size_t dot = version.find('.', start);
+        const std::string part = version.substr(start, dot == std::string::npos ? std::string::npos : dot - start);
+        if (part.empty() || count == 3 || part.find_first_not_of("0123456789") != std::string::npos)
+            return version;
+        const size_t nonZero = part.find_first_not_of('0');
+        parts[count++] = (nonZero == std::string::npos) ? "0" : part.substr(nonZero);
+        if (dot == std::string::npos)
+            break;
+        start = dot + 1;
+    }
+    for (size_t i = count; i < 3; ++i)
+        parts[i] = "0";
+    return parts[0] + "." + parts[1] + "." + parts[2];
+}
+
 } // namespace LegacyAppHelpers
