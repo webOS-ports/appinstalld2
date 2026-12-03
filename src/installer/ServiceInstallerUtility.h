@@ -116,7 +116,7 @@ private:
 
 
     //! generate manifest file
-    static bool generateManifestFile(const PathInfo &pathInfo, const std::string& installBasePath, PackageInfo &packageInfo, const AppInfo &appInfo);
+    static bool generateManifestFile(const PathInfo &pathInfo, const std::string& installBasePath, const std::string& packageId, PackageInfo &packageInfo, const AppInfo &appInfo);
 
     //! get luna unified ls configuration directory path for manifest file
     static std::string adjustLunaDirForManifest(const std::string &rootPath, const std::string &relativePath);

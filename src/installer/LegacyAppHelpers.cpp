@@ -247,4 +247,11 @@ std::string applicationIdForPackage(const std::string &packageId,
     return packageId;
 }
 
+std::string manifestId(const std::string &packageId,
+                       const std::string &packageInfoId,
+                       bool hasServices)
+{
+    return hasServices ? packageInfoId : packageId;
+}
+
 } // namespace LegacyAppHelpers

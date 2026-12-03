@@ -353,3 +353,16 @@ TEST(legacyHelpers_application_id_follows_packageinfo_then_package_then_opkg_lis
     rmdir((dir + "/escape").c_str());
     rmdir(dir.c_str());
 }
+
+TEST(legacyHelpers_manifest_is_named_after_the_package_unless_it_has_services)
+{
+    // the manifest file is what install() loads and remove() drops, both by
+    // the package's id: Market Pulse HD's application is com.moresol.hd.marketpulse
+    CHECK(LegacyAppHelpers::manifestId("webosbuzz.com.moresol.hd.marketpulse", "", false)
+          == "webosbuzz.com.moresol.hd.marketpulse");
+    CHECK(LegacyAppHelpers::manifestId("plain.pkg", "plain.pkg", false) == "plain.pkg");
+    // with services, packageinfo.json's id, as before (webCal Sync)
+    CHECK(LegacyAppHelpers::manifestId("org.webosarchive.webcal", "org.webosarchive.webcal", true)
+          == "org.webosarchive.webcal");
+    CHECK(LegacyAppHelpers::manifestId("a.pkg", "b.pkg", true) == "b.pkg");
+}

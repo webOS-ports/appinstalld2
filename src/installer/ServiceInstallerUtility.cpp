@@ -111,7 +111,7 @@ bool ServiceInstallerUtility::install(std::string appId,
         packageInfo.getServices(serviceLists);
 
     // generate Manifest file
-    if (!ServiceInstallerUtility::generateManifestFile(pathInfo, installBasePath, packageInfo, appInfo)) {
+    if (!ServiceInstallerUtility::generateManifestFile(pathInfo, installBasePath, appId, packageInfo, appInfo)) {
         Utils::async([onComplete = std::move(onComplete)]() {onComplete(false, "Failed to generate Manifest file");});
         return false;
     }
@@ -745,6 +745,7 @@ bool ServiceInstallerUtility::generateServiceFile(std::string path,
 
 bool ServiceInstallerUtility::generateManifestFile(const PathInfo &pathInfo,
                                                    const std::string& installBasePath,
+                                                   const std::string& packageId,
                                                    PackageInfo &packageInfo,
                                                    const AppInfo &appInfo)
 {
@@ -809,8 +810,9 @@ bool ServiceInstallerUtility::generateManifestFile(const PathInfo &pathInfo,
     permissiondFileArray.append(fileDir);
 
     //TODO : There is no case only service in package.
-    //set id & version from appinfo.json or packageinfo.json
-    std::string id = serviceLists.empty() ? appInfo.getId() : packageInfo.getId();
+    //set id from the package (install() and remove() name the file by it) or
+    //packageinfo.json, version from appinfo.json or packageinfo.json
+    std::string id = LegacyAppHelpers::manifestId(packageId, packageInfo.getId(), !serviceLists.empty());
     // both ids come from files inside the package; the manifest file below is
     // named after this value, so it must not contain path components
     if (!Utils::isValidAppId(id)) {

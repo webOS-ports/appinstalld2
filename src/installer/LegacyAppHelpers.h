@@ -69,6 +69,17 @@ std::string applicationIdForPackage(const std::string &packageId,
                                     const std::string &opkgList);
 
 /**
+ * The id of the package's luna manifest, which also names its file in
+ * manifests.d. install() asks ls-hubd to load, and remove() to drop,
+ * "<packageId>.json", so with no services it is the package's id even when
+ * the application is named otherwise; with services, packageinfo.json's id,
+ * as before.
+ */
+std::string manifestId(const std::string &packageId,
+                       const std::string &packageInfoId,
+                       bool hasServices);
+
+/**
  * The version ls-hubd accepts in a manifest for an app's own version.
  *
  * ls-hubd reads the manifest's version as a semantic version, MAJOR.MINOR.PATCH
