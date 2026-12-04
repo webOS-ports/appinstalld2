@@ -24,6 +24,7 @@
 #include "CallChainEventHandler.h"
 #include "settings/Settings.h"
 #include "PackageInfo.h"
+#include "QuitReply.h"
 #include "ServiceInfo.h"
 
 using namespace std::placeholders;
@@ -264,13 +265,9 @@ namespace CallChainEventHandler
 
         const char *payload = LSMessageGetPayload(msg);
         pbnjson::JValue json = JUtil::parse(payload ? payload : "", std::string(""));
-        bool returnValue = json["returnValue"].asBool();
 
-        if (!returnValue) {
-            std::string errorText = json["errorText"].asString();
-            if (errorText.empty())
-                errorText = "Failed to quit nodejs service";
-
+        std::string errorText;
+        if (!QuitReply::meansClosed(LSMessageGetCategory(msg), LSMessageGetMethod(msg), json, errorText)) {
             item->signalFinished(false, std::move(errorText));
 
             return true;

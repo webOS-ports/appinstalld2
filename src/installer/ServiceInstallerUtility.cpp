@@ -15,7 +15,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <boost/algorithm/string/predicate.hpp>
+#include <fstream>
 #include <iostream>
+#include <sstream>
 #include <unistd.h>
 
 #include <glib.h>
@@ -33,6 +35,7 @@
 #include "ServiceInstallerUtility.h"
 #include "settings/Settings.h"
 #include "Manifest.h"
+#include "LegacyAppHelpers.h"
 #include "PermissionFilter.h"
 #include "RoleGenerator.h"
 
@@ -42,50 +45,30 @@ using namespace std::placeholders;
 static const char * const kRequiredPermissionsHelper =
     WEBOS_INSTALL_BINDIR "/luneos-app-permissions";
 
+//! Path of the helper that rewrites legacy apps' HTML for a modern browser.
+static const char * const kLegacyHtmlHelper =
+    WEBOS_INSTALL_BINDIR "/luneos-legacy-html";
+
 /**
  * Legacy ipks predate "requiredPermissions" in appinfo.json, so the permission
  * file generated below would grant them nothing and every luna:// call they
  * make would be denied. Give the helper a chance to work out which access
  * control groups the application actually uses and write them into its
  * appinfo.json, before we read it.
- *
- * This is best effort: whatever happens, the installation carries on.
  */
 static void fillMissingRequiredPermissions(const std::string &applicationPath)
 {
-    if (0 != access(kRequiredPermissionsHelper, X_OK)) {
-        LOG_DEBUG("[ServiceInstallerUtility] %s is not installed, skipping",
-                  kRequiredPermissionsHelper);
-        return;
-    }
+    LegacyAppHelpers::run(kRequiredPermissionsHelper, MSGID_REQUIRED_PERMISSIONS_FAIL, applicationPath);
+}
 
-    gchar *argv[] = {
-        const_cast<gchar *>(kRequiredPermissionsHelper),
-        const_cast<gchar *>(applicationPath.c_str()),
-        nullptr
-    };
-
-    gint exitStatus = 0;
-    GError *error = nullptr;
-
-    if (!g_spawn_sync(nullptr, argv, nullptr,
-                      (GSpawnFlags)(G_SPAWN_STDOUT_TO_DEV_NULL |
-                                    G_SPAWN_STDERR_TO_DEV_NULL),
-                      nullptr, nullptr, nullptr, nullptr,
-                      &exitStatus, &error)) {
-        LOG_WARNING(MSGID_REQUIRED_PERMISSIONS_FAIL, 1,
-                    PMLOGKS("APP_PATH", applicationPath.c_str()),
-                    "Failed to run %s: %s", kRequiredPermissionsHelper,
-                    error ? error->message : "unknown error");
-        g_clear_error(&error);
-        return;
-    }
-
-    if (exitStatus != 0) {
-        LOG_WARNING(MSGID_REQUIRED_PERMISSIONS_FAIL, 1,
-                    PMLOGKS("APP_PATH", applicationPath.c_str()),
-                    "%s exited with %d", kRequiredPermissionsHelper, exitStatus);
-    }
+/**
+ * webOS 1.x-3.x WebKit accepted <script src="..." />; an HTML parser takes the
+ * rest of the page as that script's text, and the app comes up empty. Have the
+ * helper close those tags in the application's HTML.
+ */
+static void fixLegacyHtml(const std::string &applicationPath)
+{
+    LegacyAppHelpers::run(kLegacyHtmlHelper, MSGID_LEGACY_HTML_FAIL, applicationPath);
 }
 
 bool ServiceInstallerUtility::install(std::string appId,
@@ -94,24 +77,41 @@ bool ServiceInstallerUtility::install(std::string appId,
                                       std::function<void(bool, std::string)> onComplete,
                                       bool isUpdate)
 {
-    std::string applicationPath = installBasePath + Settings::instance().getApplicationInstallPath() + "/" + appId;
+    // appId is the package's id; its application may be named otherwise
     std::string packagePath = installBasePath + Settings::instance().getPackageinstallPath() + "/" + appId;
     LOG_DEBUG("[ServiceInstallerUtility::install]  packagePath : %s", packagePath.c_str());
+    PackageInfo packageInfo(packagePath);
+    const std::string applicationsDir = installBasePath + Settings::instance().getApplicationInstallPath();
+    std::string opkgList;
+    {
+        std::ifstream list(installBasePath + Settings::instance().getOpkgInfoPath() + "/" + appId + ".list");
+        std::ostringstream text;
+        text << list.rdbuf();
+        opkgList = text.str();
+    }
+    const std::string applicationId = LegacyAppHelpers::applicationIdForPackage(
+        appId, packageInfo.isLoaded() ? packageInfo.getApp() : std::string(), applicationsDir, opkgList);
+    if (applicationId != appId)
+        LOG_DEBUG("[ServiceInstallerUtility::install] package %s installs application %s", appId.c_str(), applicationId.c_str());
+    std::string applicationPath = applicationsDir + "/" + applicationId;
     fillMissingRequiredPermissions(applicationPath);
+    fixLegacyHtml(applicationPath);
     AppInfo appInfo(std::move(applicationPath));
     if (!appInfo.isLoaded()) {
         Utils::async([onComplete = std::move(onComplete)]() {onComplete(false, "Cannot find appinfo.json");});
         return false;
     }
+    // A PDK title is run as its own executable, so that /proc/self/exe names
+    // it; its package rarely sets the bit.
+    LegacyAppHelpers::makePdkMainExecutable(appInfo.getPath(), appInfo.getType(), appInfo.getMain(false));
 
     std::vector<std::string> serviceLists;
 
-    PackageInfo packageInfo(std::move(packagePath));
     if (packageInfo.isLoaded())
         packageInfo.getServices(serviceLists);
 
     // generate Manifest file
-    if (!ServiceInstallerUtility::generateManifestFile(pathInfo, installBasePath, packageInfo, appInfo)) {
+    if (!ServiceInstallerUtility::generateManifestFile(pathInfo, installBasePath, appId, packageInfo, appInfo)) {
         Utils::async([onComplete = std::move(onComplete)]() {onComplete(false, "Failed to generate Manifest file");});
         return false;
     }
@@ -745,6 +745,7 @@ bool ServiceInstallerUtility::generateServiceFile(std::string path,
 
 bool ServiceInstallerUtility::generateManifestFile(const PathInfo &pathInfo,
                                                    const std::string& installBasePath,
+                                                   const std::string& packageId,
                                                    PackageInfo &packageInfo,
                                                    const AppInfo &appInfo)
 {
@@ -809,8 +810,9 @@ bool ServiceInstallerUtility::generateManifestFile(const PathInfo &pathInfo,
     permissiondFileArray.append(fileDir);
 
     //TODO : There is no case only service in package.
-    //set id & version from appinfo.json or packageinfo.json
-    std::string id = serviceLists.empty() ? appInfo.getId() : packageInfo.getId();
+    //set id from the package (install() and remove() name the file by it) or
+    //packageinfo.json, version from appinfo.json or packageinfo.json
+    std::string id = LegacyAppHelpers::manifestId(packageId, packageInfo.getId(), !serviceLists.empty());
     // both ids come from files inside the package; the manifest file below is
     // named after this value, so it must not contain path components
     if (!Utils::isValidAppId(id)) {
@@ -820,7 +822,9 @@ bool ServiceInstallerUtility::generateManifestFile(const PathInfo &pathInfo,
         return false;
     }
     manifestObj.put("id", id);
-    manifestObj.put("version", serviceLists.empty() ? appInfo.getVersion() : packageInfo.getVersion());
+    // ls-hubd refuses a manifest whose version is not MAJOR.MINOR.PATCH
+    manifestObj.put("version", LegacyAppHelpers::toSemanticVersion(
+        serviceLists.empty() ? appInfo.getVersion() : packageInfo.getVersion()));
     //Don't put empty configuration value
     if (0 < roledFileArray.arraySize())
         manifestObj.put("roleFiles", roledFileArray);

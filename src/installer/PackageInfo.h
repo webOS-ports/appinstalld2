@@ -40,6 +40,9 @@ public:
     std::string getId() const;
     //! Get "version" field from packageinfo.json
     std::string getVersion() const;
+    //! Get "app" field from packageinfo.json: the id of the package's
+    //! application, which may differ from the package's own; empty if none
+    std::string getApp() const;
 
 private:
     //! Load packageinfo.json from m_packagePath

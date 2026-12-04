@@ -9,11 +9,15 @@ add_executable(appinstalld-tests
     test_installhistory.cpp
     test_system.cpp
     test_permissionfilter.cpp
+    test_quitreply.cpp
+    test_legacyhelpers.cpp
     ${CMAKE_SOURCE_DIR}/src/base/Logging.cpp
     ${CMAKE_SOURCE_DIR}/src/base/Utils.cpp
     ${CMAKE_SOURCE_DIR}/src/base/System.cpp
     ${CMAKE_SOURCE_DIR}/src/installer/AppPackage.cpp
     ${CMAKE_SOURCE_DIR}/src/installer/PermissionFilter.cpp
+    ${CMAKE_SOURCE_DIR}/src/installer/QuitReply.cpp
+    ${CMAKE_SOURCE_DIR}/src/installer/LegacyAppHelpers.cpp
     ${CMAKE_SOURCE_DIR}/src/installer/RoleGenerator.cpp
 )
 

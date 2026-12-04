@@ -84,6 +84,7 @@
 /** ServiceInstallerUtility.cpp */
 #define MSGID_WRONG_SERVICEID           "WRONG_SERVICEID"       /* Service id should starts with app id */
 #define MSGID_REQUIRED_PERMISSIONS_FAIL "REQPERM_FAIL"          /* Could not derive requiredPermissions for a legacy app */
+#define MSGID_LEGACY_HTML_FAIL "LEGACY_HTML_FAIL"              /* Could not adapt a legacy app's HTML */
 #define MSGID_PERMISSION_DROPPED        "PERM_DROPPED"          /* requiredPermissions group not grantable to an installed app */
 #define MSGID_ALLOWLIST_FAIL            "ALLOWLIST_FAIL"        /* third-party-grantable.json missing or malformed */
 

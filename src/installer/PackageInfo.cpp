@@ -57,6 +57,11 @@ std::string PackageInfo::getVersion() const
     return m_info.hasKey("version") ? m_info["version"].asString() : DEFAULT_VERSION;
 }
 
+std::string PackageInfo::getApp() const
+{
+    return (m_info.hasKey("app") && m_info["app"].isString()) ? m_info["app"].asString() : std::string();
+}
+
 bool PackageInfo::load()
 {
     std::string path = m_packagePath + "/packageinfo.json";
