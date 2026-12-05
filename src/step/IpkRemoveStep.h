@@ -40,6 +40,10 @@ public:
 
 protected:
     bool onIpkRemoved(pbnjson::JValue result, void *user_data);
+
+private:
+    //! Where the install kept the package's pm*.script, if anywhere
+    std::string m_scriptsDir;
 };
 
 #endif

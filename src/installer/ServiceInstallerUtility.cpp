@@ -104,6 +104,18 @@ bool ServiceInstallerUtility::install(std::string appId,
     // A PDK title is run as its own executable, so that /proc/self/exe names
     // it; its package rarely sets the bit.
     LegacyAppHelpers::makePdkMainExecutable(appInfo.getPath(), appInfo.getType(), appInfo.getMain(false));
+    // and so are the other programs it starts, which repacked ipks have lost
+    // the bit of (KOReader's luajit)
+    LegacyAppHelpers::makePdkBinariesExecutable(appInfo.getPath(), appInfo.getType());
+    // webOS ran the package's pmPostInstall.script as root once its files
+    // were in place (Warzone 2100 moves its data to /media/internal)
+    {
+        const std::string scriptsDir = LegacyAppHelpers::packageScriptsDir(installBasePath, appId);
+        if (!scriptsDir.empty())
+            LegacyAppHelpers::runPackageScript(scriptsDir + "/" + LegacyAppHelpers::kPostInstallScript,
+                                               LegacyAppHelpers::appsDir(installBasePath),
+                                               MSGID_PACKAGE_SCRIPT_FAIL);
+    }
 
     std::vector<std::string> serviceLists;
 

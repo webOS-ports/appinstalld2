@@ -27,11 +27,14 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -365,4 +368,263 @@ TEST(legacyHelpers_manifest_is_named_after_the_package_unless_it_has_services)
     CHECK(LegacyAppHelpers::manifestId("org.webosarchive.webcal", "org.webosarchive.webcal", true)
           == "org.webosarchive.webcal");
     CHECK(LegacyAppHelpers::manifestId("a.pkg", "b.pkg", true) == "b.pkg");
+}
+
+namespace {
+
+const char kElf[] = "\x7f" "ELF\x01\x01\x01";
+
+void writeBytes(const std::string &path, const std::string &bytes, mode_t mode)
+{
+    std::ofstream f(path.c_str(), std::ios::binary);
+    f << bytes;
+    f.close();
+    chmod(path.c_str(), mode);
+}
+
+void removeTree(const std::string &path)
+{
+    const std::string cmd = "rm -rf '" + path + "'";
+    CHECK(0 == system(cmd.c_str()));
+}
+
+// An ar archive of the members given, named as GNU ar names them (a "//"
+// table for names over 15 bytes) or, with bsd, as BSD ar does ("#1/<len>").
+std::string arArchive(const std::vector<std::pair<std::string, std::string>> &members, bool bsd)
+{
+    std::string table;
+    for (const auto &m : members)
+        if (!bsd && m.first.size() > 15)
+            table += m.first + "/\n";
+    std::string out = "!<arch>\n";
+    auto header = [&out](const std::string &name, size_t size) {
+        char h[128];
+        snprintf(h, sizeof(h), "%-16s%-12s%-6s%-6s%-8s%-10zu`\n", name.c_str(), "0", "0", "0", "100644", size);
+        out.append(h, 60);
+    };
+    auto pad = [&out](size_t size) { if (size & 1) out += '\n'; };
+    if (!table.empty()) {
+        header("//", table.size());
+        out += table;
+        pad(table.size());
+    }
+    size_t offset = 0;
+    for (const auto &m : members) {
+        if (bsd && m.first.size() > 15) {
+            header("#1/" + std::to_string(m.first.size()), m.first.size() + m.second.size());
+            out += m.first + m.second;
+            pad(m.first.size() + m.second.size());
+            continue;
+        }
+        if (m.first.size() > 15) {
+            header("/" + std::to_string(offset), m.second.size());
+            offset += m.first.size() + 2;
+        } else {
+            header(m.first + "/", m.second.size());
+        }
+        out += m.second;
+        pad(m.second.size());
+    }
+    return out;
+}
+
+} // namespace
+
+TEST(legacyHelpers_every_elf_of_a_pdk_title_is_made_executable)
+{
+    const std::string dir = tempDir();
+    const std::string outside = tempDir();
+    CHECK(0 == mkdir((dir + "/koreader").c_str(), 0755));
+    CHECK(0 == mkdir((dir + "/koreader/libs").c_str(), 0755));
+    writeBytes(dir + "/koreader/luajit", kElf, 0644);
+    writeBytes(dir + "/koreader/libs/libz.so.1", kElf, 0600);
+    writeBytes(dir + "/koreader/setid", kElf, 04644);
+    writeBytes(dir + "/webos-launcher", kElf, 0755);              // already so
+    writeBytes(dir + "/reader.lua", "-- not ELF\n", 0644);
+    writeBytes(dir + "/start", "#!/bin/sh\n", 0644);              // a script stays as packaged
+    writeBytes(dir + "/tiny", "\x7f" "EL", 0644);                 // too short to be ELF
+    writeBytes(outside + "/victim", kElf, 0644);
+    CHECK(0 == symlink((outside + "/victim").c_str(), (dir + "/link").c_str()));
+    CHECK(0 == symlink(outside.c_str(), (dir + "/linkdir").c_str()));
+    CHECK(0 == mkfifo((dir + "/fifo").c_str(), 0644));
+
+    CHECK_EQ(LegacyAppHelpers::makePdkBinariesExecutable(dir, "pdk"), 3);
+    CHECK(modeOf(dir + "/koreader/luajit") == 0755);
+    CHECK(modeOf(dir + "/koreader/libs/libz.so.1") == 0755);
+    CHECK(modeOf(dir + "/koreader/setid") == 0755);
+    CHECK(modeOf(dir + "/webos-launcher") == 0755);
+    CHECK(modeOf(dir + "/reader.lua") == 0644);
+    CHECK(modeOf(dir + "/start") == 0644);
+    CHECK(modeOf(dir + "/tiny") == 0644);
+    CHECK(modeOf(outside + "/victim") == 0644);                  // links not followed
+    CHECK(modeOf(dir + "/fifo") == 0644);                         // and never opened
+    CHECK_EQ(LegacyAppHelpers::makePdkBinariesExecutable(dir, "game"), 0);   // nothing left to do
+
+    removeTree(dir);
+    removeTree(outside);
+}
+
+TEST(legacyHelpers_binaries_only_of_pdk_and_game_titles)
+{
+    const std::string dir = tempDir();
+    writeBytes(dir + "/bin", kElf, 0644);
+    for (const char *type : { "web", "native", "qml", "", "PDK" })
+        CHECK_EQ(LegacyAppHelpers::makePdkBinariesExecutable(dir, type), 0);
+    CHECK(modeOf(dir + "/bin") == 0644);
+    CHECK_EQ(LegacyAppHelpers::makePdkBinariesExecutable(dir + "/missing", "pdk"), -1);
+    CHECK_EQ(LegacyAppHelpers::makePdkBinariesExecutable(dir + "/bin", "pdk"), -1);   // not a folder
+    CHECK(0 == symlink(dir.c_str(), (dir + "/self").c_str()));
+    CHECK_EQ(LegacyAppHelpers::makePdkBinariesExecutable(dir + "/self", "pdk"), -1);  // nor a link to one
+    CHECK(modeOf(dir + "/bin") == 0644);
+    removeTree(dir);
+}
+
+TEST(legacyHelpers_ar_members_are_found_by_name)
+{
+    const std::string dir = tempDir();
+    const std::string script = "#!/bin/sh\nmkdir -p /media/internal/warzone\n";   // even size
+    for (bool bsd : { false, true }) {
+        const std::string ipk = dir + (bsd ? "/bsd.ipk" : "/gnu.ipk");
+        writeBytes(ipk, arArchive({ { "debian-binary", "2.0\n" },
+                                    { "control.tar.gz", "odd" },          // padded
+                                    { "data.tar.gz", "data" },
+                                    { "pmPostInstall.script", script },
+                                    { "pmPreRemove.script", "x" } }, bsd), 0644);
+        std::string got;
+        CHECK_EQ(LegacyAppHelpers::readArMember(ipk, "pmPostInstall.script", got, 4096), 1);
+        CHECK(got == script);
+        CHECK_EQ(LegacyAppHelpers::readArMember(ipk, "pmPreRemove.script", got, 4096), 1);
+        CHECK(got == "x");
+        CHECK_EQ(LegacyAppHelpers::readArMember(ipk, "control.tar.gz", got, 4096), 1);
+        CHECK(got == "odd");
+        CHECK_EQ(LegacyAppHelpers::readArMember(ipk, "data.tar.gz", got, 4096), 1);
+        CHECK(got == "data");
+        CHECK_EQ(LegacyAppHelpers::readArMember(ipk, "pmPreInstall.script", got, 4096), 0);
+        CHECK_EQ(LegacyAppHelpers::readArMember(ipk, "pmPostInstall.script", got, 10), -1);  // too large
+    }
+    removeTree(dir);
+}
+
+TEST(legacyHelpers_broken_archives_are_refused)
+{
+    const std::string dir = tempDir();
+    const std::string good = arArchive({ { "control.tar.gz", "c" }, { "pmPostInstall.script", "s" } }, false);
+    std::string got;
+    const std::string ipk = dir + "/x.ipk";
+
+    writeBytes(ipk, "not an archive at all", 0644);
+    CHECK_EQ(LegacyAppHelpers::readArMember(ipk, "pmPostInstall.script", got, 4096), -1);
+    CHECK_EQ(LegacyAppHelpers::readArMember(dir + "/missing.ipk", "pmPostInstall.script", got, 4096), -1);
+    writeBytes(ipk, good.substr(0, good.size() - 30), 0644);                 // cut short
+    CHECK_EQ(LegacyAppHelpers::readArMember(ipk, "pmPostInstall.script", got, 4096), -1);
+
+    std::string badMagic8 = good;                                             // not "!<arch>"
+    badMagic8[6] = 'X';
+    writeBytes(ipk, badMagic8, 0644);
+    CHECK_EQ(LegacyAppHelpers::readArMember(ipk, "pmPostInstall.script", got, 4096), -1);
+
+    // the "//" table is the first member; its size, right but for what follows
+    std::string badSize = good;
+    const std::string tableSize = std::to_string(std::string("pmPostInstall.script/\n").size());
+    badSize.replace(8 + 48, 10, (tableSize + "x         ").substr(0, 10));
+    writeBytes(ipk, badSize, 0644);
+    CHECK_EQ(LegacyAppHelpers::readArMember(ipk, "pmPostInstall.script", got, 4096), -1);
+
+    std::string badMagic = good;                                              // header end
+    badMagic[8 + 58] = '!';
+    writeBytes(ipk, badMagic, 0644);
+    CHECK_EQ(LegacyAppHelpers::readArMember(ipk, "pmPostInstall.script", got, 4096), -1);
+
+    std::string badOffset = good;                                             // past the names
+    const size_t at = badOffset.find("/0  ");
+    CHECK(at != std::string::npos);
+    badOffset.replace(at, 4, "/99 ");
+    writeBytes(ipk, badOffset, 0644);
+    CHECK_EQ(LegacyAppHelpers::readArMember(ipk, "pmPostInstall.script", got, 4096), -1);
+
+    writeBytes(ipk, "!<arch>\n", 0644);                                       // empty
+    CHECK_EQ(LegacyAppHelpers::readArMember(ipk, "pmPostInstall.script", got, 4096), 0);
+    removeTree(dir);
+}
+
+TEST(legacyHelpers_package_scripts_are_kept_owner_only)
+{
+    const std::string dir = tempDir();
+    const std::string ipk = dir + "/wz.ipk";
+    const std::string kept = dir + "/apps/.scripts/org.wz2100.warzone2100";
+    writeBytes(ipk, arArchive({ { "control.tar.gz", "c" },
+                                { "pmPostInstall.script", "post\n" },
+                                { "pmPreInstall.script", "pre\n" } }, false), 0644);
+    // an earlier version's pmPreRemove.script goes; this one has none
+    CHECK(0 == system(("mkdir -p '" + kept + "'").c_str()));
+    writeBytes(kept + "/pmPreRemove.script", "old\n", 0700);
+
+    CHECK(LegacyAppHelpers::savePackageScripts(ipk, kept));
+    CHECK(readFile(kept + "/pmPostInstall.script") == "post\n");
+    CHECK(readFile(kept + "/pmPreInstall.script") == "pre\n");
+    CHECK(modeOf(kept + "/pmPostInstall.script") == 0700);
+    CHECK(modeOf(kept + "/pmPreRemove.script") == 0);
+
+    // a package without scripts leaves none behind
+    writeBytes(ipk, arArchive({ { "control.tar.gz", "c" } }, false), 0644);
+    CHECK(LegacyAppHelpers::savePackageScripts(ipk, kept));
+    CHECK(modeOf(kept + "/pmPostInstall.script") == 0);
+    CHECK(modeOf(kept + "/pmPreInstall.script") == 0);
+
+    // a kept script that is a link is replaced, its target untouched
+    writeBytes(dir + "/target", "target\n", 0644);
+    CHECK(0 == symlink((dir + "/target").c_str(), (kept + "/pmPostInstall.script").c_str()));
+    writeBytes(ipk, arArchive({ { "pmPostInstall.script", "new\n" } }, false), 0644);
+    CHECK(LegacyAppHelpers::savePackageScripts(ipk, kept));
+    CHECK(readFile(dir + "/target") == "target\n");
+    CHECK(readFile(kept + "/pmPostInstall.script") == "new\n");
+
+    writeBytes(ipk, "garbage", 0644);
+    CHECK(!LegacyAppHelpers::savePackageScripts(ipk, kept));
+    removeTree(dir);
+}
+
+TEST(legacyHelpers_package_scripts_run_as_webos_ran_them)
+{
+    const std::string dir = tempDir();
+    const std::string out = dir + "/out";
+    const std::string script = dir + "/pmPostInstall.script";
+    // not executable: run by /bin/sh all the same
+    writeBytes(script, "#!/bin/sh\n{ pwd; echo \"$PWD\"; env | grep -v -E '^(PWD|PATH|SHLVL|_|OLDPWD)=' | wc -l; }"
+                       " > '" + out + "'\n", 0600);
+    setenv("APPINSTALLD_TEST_LEAK", "1", 1);
+    CHECK(LegacyAppHelpers::runPackageScript(script, dir, "TEST_FAIL"));
+    unsetenv("APPINSTALLD_TEST_LEAK");
+    std::istringstream lines(readFile(out));
+    std::string cwd, pwd, others;
+    std::getline(lines, cwd);
+    std::getline(lines, pwd);
+    std::getline(lines, others);
+    char real[PATH_MAX];
+    CHECK(realpath(dir.c_str(), real) && cwd == real);
+    CHECK(pwd == dir);
+    CHECK(others.find_first_not_of(' ') != std::string::npos &&
+          others.substr(others.find_first_not_of(' ')) == "0");              // nothing of ours
+
+    CHECK(LegacyAppHelpers::runPackageScript(dir + "/pmPreRemove.script", dir, "TEST_FAIL"));  // none
+    writeBytes(script, "exit 4\n", 0600);
+    CHECK(!LegacyAppHelpers::runPackageScript(script, dir, "TEST_FAIL"));
+    writeBytes(script, "kill -9 $$\n", 0600);
+    CHECK(!LegacyAppHelpers::runPackageScript(script, dir, "TEST_FAIL"));
+    CHECK(!LegacyAppHelpers::runPackageScript(dir, dir, "TEST_FAIL"));        // a folder
+    writeBytes(script, "exit 0\n", 0600);
+    CHECK(!LegacyAppHelpers::runPackageScript(script, dir + "/missing", "TEST_FAIL"));  // no cwd
+    removeTree(dir);
+}
+
+TEST(legacyHelpers_scripts_dir_names_only_the_package)
+{
+    // where webOS kept them, and appinstalld's ApplicationInstallerUtility
+    // still makes the folder
+    CHECK(LegacyAppHelpers::packageScriptsDir("/media/cryptofs", "org.wz2100.warzone2100") ==
+          "/media/cryptofs/apps/.scripts/org.wz2100.warzone2100");
+    CHECK(LegacyAppHelpers::appsDir("/media/cryptofs") == "/media/cryptofs/apps");
+    for (const char *bad : { "", "../etc", "a/b", ".hidden", "x..y" })
+        CHECK(LegacyAppHelpers::packageScriptsDir("/media/cryptofs", bad).empty());
+    CHECK(LegacyAppHelpers::packageScriptsDir("", "org.example").empty());
 }

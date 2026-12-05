@@ -16,6 +16,8 @@
 
 #include "IpkRemoveStep.h"
 #include "installer/Task.h"
+#include "installer/LegacyAppHelpers.h"
+#include "base/Utils.h"
 
 using namespace std::placeholders;
 
@@ -70,6 +72,21 @@ bool IpkRemoveStep::proceed(Task *task)
             packageInfo.getServices(appServices);
     }
 
+    // webOS ran the package's pmPreRemove.script as root before removing its
+    // files, from where the install kept it
+    m_scriptsDir.clear();
+    for (const bool base : { verify, false }) {
+        const std::string installBase = Settings::instance().getInstallPath(base);
+        const std::string dir = LegacyAppHelpers::packageScriptsDir(installBase, m_parentTask->getAppId());
+        if (!dir.empty() && Utils::is_File_exist(dir)) {
+            m_scriptsDir = dir;
+            LegacyAppHelpers::runPackageScript(dir + "/" + LegacyAppHelpers::kPreRemoveScript,
+                                               LegacyAppHelpers::appsDir(installBase),
+                                               MSGID_PACKAGE_SCRIPT_FAIL);
+            break;
+        }
+    }
+
     m_parentTask->setStep(IpkRemoveRequested);
     callchain.run();
     return true;
@@ -88,6 +105,8 @@ bool IpkRemoveStep::onIpkRemoved(pbnjson::JValue result, void *user_data)
 
     if (returnValue)
     {
+        if (!m_scriptsDir.empty())
+            Utils::remove_dir(m_scriptsDir);
         // internal remove when installing error occurs.. keep app data and finish remove step.
         if (m_parentTask->getSender() == "com.webos.appInstallService")
         {

@@ -17,6 +17,7 @@
 #include "IpkInstallStep.h"
 #include <functional>
 #include "installer/Task.h"
+#include "installer/LegacyAppHelpers.h"
 
 using namespace std::placeholders;
 
@@ -62,6 +63,14 @@ bool IpkInstallStep::proceed(Task *task)
         // uri pointing to local file => transform to file path
         ipkFile.replace(0,7,"");
     }
+
+    // webOS kept a package's pm*.script beside its files and ran them as
+    // root; pmPreInstall.script before the files are installed
+    const std::string scriptsDir =
+        LegacyAppHelpers::packageScriptsDir(task->getInstallBasePath(), task->getPackageId());
+    if (!scriptsDir.empty() && LegacyAppHelpers::savePackageScripts(ipkFile, scriptsDir))
+        LegacyAppHelpers::runPackageScript(scriptsDir + "/" + LegacyAppHelpers::kPreInstallScript,
+                                           scriptsDir, MSGID_PACKAGE_SCRIPT_FAIL);
 
     AppInstallerUtility::Result result =
             m_installerUtility.install(std::move(ipkFile), 0, verify, allowDowngrade, task->isAllowReInstall(), task->getInstallBasePath(),
